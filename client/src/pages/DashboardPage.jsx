@@ -74,14 +74,8 @@ const EmployeeDashboardPage = () => {
     return () => controller.abort();
   }, [fetchReport]);
 
-  // Fetch riwayat sekali saat komponen dimuat. Logic ditulis inline
-  // (bukan sekadar memanggil fungsi luar) supaya jelas ini efek yang
-  // "menyambungkan" komponen ke data eksternal (API), plus pakai
-  // AbortController untuk cleanup kalau komponen unmount di tengah fetch.
   useEffect(() => {
     const controller = new AbortController();
-    // Pola fetch-on-mount ini valid & direkomendasikan resmi oleh React docs;
-    // rule di bawah terlalu ketat untuk kasus data fetching sederhana.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchHistory(controller.signal);
     return () => controller.abort();

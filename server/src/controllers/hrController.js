@@ -268,6 +268,84 @@ export const getLateAccumulationReport = async (req, res) => {
     });
   } catch (error) {
     console.error("Get late accumulation report error:", error.message);
-    return res.status(500).json({ message: "Terjadi kesalahan pada server" });
+    return res.status(500).json({ message: "Internal Server Error" });
+  }
+};
+
+export const getSchedules = async (req, res) => {
+  try {
+    const result = await pool.query(
+      "SELECT id,schedule_name,start_time,end_time FROM schedules ORDER by id ASC",
+    );
+    return res.status(200).json({ data: result.rows });
+  } catch (error) {
+    console.error("Get schedules error:", error.message);
+    return res.status(500).json({ message: "Internal Server Error" });
+  }
+};
+
+export const getSites = async (req, res) => {
+  try {
+    const result = await pool.query(
+      "SELECT id,site_name,address FROM sites WHERE is_active = true ORDER by id ASC",
+    );
+    return res.status(200).json({ data: result.rows });
+  } catch (error) {
+    console.error("Get sites error:", error.message);
+    return res.status(500).json({ message: "Internal Server Error" });
+  }
+};
+
+export const createSite = async (req, res) => {
+  try {
+    const { site_name, address, latitude, longitude, radius_meters } = req.body;
+
+    if (!site_name || latitude === undefined || longitude === undefined) {
+      return res.status(400).json({
+        message: "site_name, latitude, dan longitude wajib diisi",
+      });
+    }
+
+    const result = await pool.query(
+      `INSERT INTO sites (site_name, address, latitude, longitude, radius_meters)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id, site_name, address, latitude, longitude, radius_meters`,
+      [site_name, address || null, latitude, longitude, radius_meters || 100],
+    );
+
+    return res.status(201).json({
+      message: "Site berhasil ditambahkan",
+      site: result.rows[0],
+    });
+  } catch (error) {
+    console.error("Create site error:", error.message);
+    return res.status(500).json({ message: "Internal Server Error" });
+  }
+};
+
+export const createSchedule = async (req, res) => {
+  try {
+    const { schedule_name, start_time, end_time, is_default } = req.body;
+
+    if (!schedule_name || !start_time || !end_time) {
+      return res.status(400).json({
+        message: "schedule_name, start_time, dan end_time wajib diisi",
+      });
+    }
+
+    const result = await pool.query(
+      `INSERT INTO schedules (schedule_name, start_time, end_time, is_default)
+       VALUES ($1, $2, $3, $4)
+       RETURNING id, schedule_name, start_time, end_time, is_default`,
+      [schedule_name, start_time, end_time, is_default || false],
+    );
+
+    return res.status(201).json({
+      message: "Jadwal kerja berhasil ditambahkan",
+      schedule: result.rows[0],
+    });
+  } catch (error) {
+    console.error("Create schedule error:", error.message);
+    return res.status(500).json({ message: "Internal Server Error" });
   }
 };

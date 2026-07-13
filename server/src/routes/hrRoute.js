@@ -3,10 +3,14 @@ import { protectedRoute, restrictTo } from "../middlewares/authMiddleware.js";
 import {
   activateEmployee,
   assignScheduleAndSite,
+  createSchedule,
+  createSite,
   deactivateEmployee,
   getAllEmployees,
   getDashboardSummary,
   getLateAccumulationReport,
+  getSchedules,
+  getSites,
   updateEmployee,
 } from "../controllers/hrController.js";
 
@@ -40,7 +44,7 @@ router.patch(
 );
 
 router.patch(
-  "/user/:id/assign",
+  "/users/:id/assign",
   protectedRoute,
   restrictTo("HR"),
   assignScheduleAndSite,
@@ -52,5 +56,10 @@ router.get(
   restrictTo("HR"),
   getLateAccumulationReport,
 );
+
+router.get("/schedules", protectedRoute, restrictTo("HR"), getSchedules);
+router.get("/sites", protectedRoute, restrictTo("HR"), getSites);
+router.post("/sites", protectedRoute, restrictTo("HR"), createSite);
+router.post("/schedules", protectedRoute, restrictTo("HR"), createSchedule);
 
 export default router;

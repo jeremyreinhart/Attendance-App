@@ -2,10 +2,6 @@ import { Server } from "socket.io";
 
 let io;
 
-/**
- * Dipanggil sekali di app.js saat server start, nempelkan Socket.io
- * ke HTTP server yang sama dengan Express.
- */
 export function initSocket(httpServer, corsOrigin) {
   io = new Server(httpServer, {
     cors: {
@@ -25,11 +21,6 @@ export function initSocket(httpServer, corsOrigin) {
   return io;
 }
 
-/**
- * Dipanggil dari controller manapun (attendanceController, dll) untuk
- * broadcast event ke semua client yang lagi connect, tanpa perlu
- * circular import ke app.js.
- */
 export function getIO() {
   if (!io) {
     throw new Error("Socket.io belum diinisialisasi");

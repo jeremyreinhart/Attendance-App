@@ -2,12 +2,10 @@ import { create } from "zustand";
 import { api } from "../service/api.js";
 
 const useAuthStore = create((set) => ({
-  user: null, // data user yang login: { id, nip, username, email, role, ... }
+  user: null,
   isAuthenticated: false,
   isLoading: true, // true selagi cek status login pertama kali (saat app di-refresh)
 
-  // Dipanggil sekali saat app pertama kali dimuat (lihat App.jsx nanti),
-  // untuk cek apakah cookie jwt yang ada di browser masih valid.
   checkAuth: async () => {
     try {
       const res = await api.get("/auth/me");

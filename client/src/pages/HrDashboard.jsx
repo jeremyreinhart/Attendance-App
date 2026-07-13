@@ -2,7 +2,14 @@ import { useState, useEffect, useCallback } from "react";
 import { api } from "../service/api.js";
 import { socket } from "../service/socket.js";
 import Navbar from "../components/Navbar.jsx";
-import StatCard from "../components/StatCard.jsx";
+import HeaderDashboard from "../components/HR/HeaderDashboard.jsx";
+import SummaryCards from "../components/HR/SummaryCard.jsx";
+import EmployeeSection from "../components/HR/EmployeeSection.jsx";
+import AttendanceSection from "../components/HR/AttendanceSection.jsx";
+import MonthlyLateReport from "../components/HR/MonthlyLateReport.jsx";
+import AssignModal from "../components/HR/AssignModal.jsx";
+import SiteModal from "../components/HR/SiteModal.jsx";
+import ScheduleModal from "../components/HR/ScheduleModal.jsx";
 const POLL_INTERVAL_MS = 60000;
 
 const HRDashboardPage = () => {
@@ -19,6 +26,34 @@ const HRDashboardPage = () => {
   const [selectedDate, setSelectedDate] = useState(today);
   const [reportMonth, setReportMonth] = useState(now.getMonth() + 1);
   const [reportYear, setReportYear] = useState(now.getFullYear());
+  const [siteModalOpen, setSiteModalOpen] = useState(false);
+  const [siteForm, setSiteForm] = useState({
+    site_name: "",
+    address: "",
+    latitude: "",
+    longitude: "",
+    radius_meters: "100",
+  });
+  const [siteError, setSiteError] = useState("");
+  const [isSavingSite, setIsSavingSite] = useState(false);
+
+  const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
+  const [scheduleForm, setScheduleForm] = useState({
+    schedule_name: "",
+    start_time: "",
+    end_time: "",
+  });
+  const [scheduleError, setScheduleError] = useState("");
+  const [isSavingSchedule, setIsSavingSchedule] = useState(false);
+  const [schedules, setSchedules] = useState([]);
+  const [sites, setSites] = useState([]);
+  const [assignTarget, setAssignTarget] = useState(null);
+  const [assignForm, setAssignForm] = useState({
+    schedule_id: "",
+    default_site_id: "",
+  });
+  const [isAssigning, setIsAssigning] = useState(false);
+  const [assignError, setAssignError] = useState("");
 
   // Debounce search input
   useEffect(() => {
@@ -147,231 +182,190 @@ const HRDashboardPage = () => {
     "Research and Development",
   ];
 
+  useEffect(() => {
+    const controller = new AbortController();
+    const load = async () => {
+      try {
+        const [schedulesRes, sitesRes] = await Promise.all([
+          api.get("/hr/schedules", { signal: controller.signal }),
+          api.get("/hr/sites", { signal: controller.signal }),
+        ]);
+        setSchedules(schedulesRes.data.data);
+        setSites(sitesRes.data.data);
+      } catch (err) {
+        if (err.name !== "CanceledError") console.error(err);
+      }
+    };
+
+    load();
+    return () => controller.abort();
+  }, []);
+
+  const refreshSchedulesAndSites = async () => {
+    const [schedulesRes, sitesRes] = await Promise.all([
+      api.get("/hr/schedules"),
+      api.get("/hr/sites"),
+    ]);
+    setSchedules(schedulesRes.data.data);
+    setSites(sitesRes.data.data);
+  };
+
+  const openAssignModal = (employee) => {
+    setAssignTarget(employee);
+    setAssignForm({
+      schedule_id: employee.schedule_id || "",
+      default_site_id: employee.default_site_id || "",
+    });
+    setAssignError("");
+  };
+
+  const closeAssignModal = () => setAssignTarget(null);
+
+  const handleAssignSubmit = async (e) => {
+    e.preventDefault();
+    if (!assignForm.schedule_id || !assignForm.default_site_id) {
+      setAssignError("Jadwal dan site wajib dipilih");
+      return;
+    }
+    setIsAssigning(true);
+    setAssignError("");
+    try {
+      await api.patch(`/hr/users/${assignTarget.id}/assign`, assignForm);
+      closeAssignModal();
+      const controller = new AbortController();
+      fetchEmployees(controller.signal);
+    } catch (err) {
+      setAssignError(err.response?.data?.message || "Gagal menyimpan");
+    } finally {
+      setIsAssigning(false);
+    }
+  };
+
+  const handleCreateSite = async (e) => {
+    e.preventDefault();
+    setSiteError("");
+    if (!siteForm.site_name || !siteForm.latitude || !siteForm.longitude) {
+      setSiteError("Nama site, latitude, dan longitude wajib diisi");
+      return;
+    }
+    setIsSavingSite(true);
+    try {
+      await api.post("/hr/sites", {
+        ...siteForm,
+        latitude: parseFloat(siteForm.latitude),
+        longitude: parseFloat(siteForm.longitude),
+        radius_meters: parseInt(siteForm.radius_meters, 10) || 100,
+      });
+      setSiteModalOpen(false);
+      setSiteForm({
+        site_name: "",
+        address: "",
+        latitude: "",
+        longitude: "",
+        radius_meters: "100",
+      });
+      await refreshSchedulesAndSites();
+    } catch (err) {
+      setSiteError(err.response?.data?.message || "Gagal menyimpan site");
+    } finally {
+      setIsSavingSite(false);
+    }
+  };
+
+  const handleCreateSchedule = async (e) => {
+    e.preventDefault();
+    setScheduleError("");
+    if (
+      !scheduleForm.schedule_name ||
+      !scheduleForm.start_time ||
+      !scheduleForm.end_time
+    ) {
+      setScheduleError("Semua field wajib diisi");
+      return;
+    }
+    setIsSavingSchedule(true);
+    try {
+      await api.post("/hr/schedules", scheduleForm);
+      setScheduleModalOpen(false);
+      setScheduleForm({ schedule_name: "", start_time: "", end_time: "" });
+      await refreshSchedulesAndSites();
+    } catch (err) {
+      setScheduleError(err.response?.data?.message || "Gagal menyimpan jadwal");
+    } finally {
+      setIsSavingSchedule(false);
+    }
+  };
   return (
     <div className="min-h-screen w-full bg-[#0B1120]">
       <Navbar />
 
       <main className="mx-auto max-w-5xl px-6 py-8">
-        <div className="mb-5 flex items-center justify-between">
-          <div>
-            <h1 className="text-lg font-medium text-white/80">
-              Ringkasan Dashboard
-            </h1>
+        <HeaderDashboard
+          selectedDate={selectedDate}
+          setSelectedDate={setSelectedDate}
+          today={today}
+        />
 
-            <div className="mt-2 flex items-center gap-3">
-              <label className="text-sm text-white/60">Pilih Tanggal</label>
+        <SummaryCards summary={summary} />
 
-              <input
-                type="date"
-                value={selectedDate}
-                max={today}
-                onChange={(e) => setSelectedDate(e.target.value)}
-                className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white outline-none"
-              />
-            </div>
-          </div>
-        </div>
+        <EmployeeSection
+          employees={employees}
+          isLoadingEmployees={isLoadingEmployees}
+          search={search}
+          setSearch={setSearch}
+          department={department}
+          setDepartment={setDepartment}
+          departments={departments}
+          openAssignModal={openAssignModal}
+          toggleActive={toggleActive}
+          setScheduleModalOpen={setScheduleModalOpen}
+          setSiteModalOpen={setSiteModalOpen}
+        />
 
-        <div className="mb-8 grid grid-cols-2 gap-4 sm:grid-cols-4">
-          <StatCard
-            label="Total Karyawan"
-            value={summary?.summary.total_employees ?? "-"}
-          />
-          <StatCard
-            label="Hadir Hari Ini"
-            value={summary?.summary.present_today ?? "-"}
-            accent="text-emerald-400"
-          />
-          <StatCard
-            label="Terlambat"
-            value={summary?.summary.late_today ?? "-"}
-            accent="text-amber-400"
-          />
-          <StatCard
-            label="Belum Absen"
-            value={summary?.summary.not_checked_in_today ?? "-"}
-            accent="text-red-400"
-          />
-        </div>
+        <AttendanceSection summary={summary} />
 
-        <div className="rounded-2xl border border-white/10 bg-white/6 p-6">
-          <div className="mb-4 flex flex-col gap-3 sm:flex-row">
-            <input
-              placeholder="Cari nama/NIP..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="flex-1 rounded-lg border border-white/10 bg-white/5 px-3.5 py-2 text-sm text-white placeholder-white/40 outline-none focus:border-indigo-400/60"
-            />
-            <select
-              value={department}
-              onChange={(e) => setDepartment(e.target.value)}
-              className="rounded-lg border border-white/10 bg-white/5 px-3.5 py-2 text-sm text-white outline-none focus:border-indigo-400/60 sm:w-60"
-            >
-              {departments.map((dept) => (
-                <option key={dept} value={dept} className="bg-[#0B1120]">
-                  {dept || "Semua Department"}
-                </option>
-              ))}
-            </select>
-          </div>
+        <MonthlyLateReport
+          reportMonth={reportMonth}
+          setReportMonth={setReportMonth}
+          reportYear={reportYear}
+          setReportYear={setReportYear}
+          now={now}
+          lateReport={lateReport}
+          isLoadingReport={isLoadingReport}
+        />
 
-          {isLoadingEmployees ? (
-            <p className="text-sm text-white/40">Memuat...</p>
-          ) : employees.length === 0 ? (
-            <p className="text-sm text-white/40">
-              Tidak ada karyawan yang cocok
-            </p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b border-white/10 text-white/40">
-                    <th className="pb-2 font-normal">NIP</th>
-                    <th className="pb-2 font-normal">Nama</th>
-                    <th className="pb-2 font-normal">Departement</th>
-                    <th className="pb-2 font-normal">Status</th>
-                    <th className="pb-2 font-normal text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="text-white/80">
-                  {employees.map((emp) => (
-                    <tr key={emp.id} className="border-b border-white/5">
-                      <td className="py-2.5">{emp.nip}</td>
-                      <td className="py-2.5">{emp.username}</td>
-                      <td className="py-2.5">{emp.department || "-"}</td>
-                      <td className="py-2.5">
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-xs ${
-                            emp.is_active
-                              ? "bg-emerald-500/15 text-emerald-300"
-                              : "bg-white/10 text-white/40"
-                          }`}
-                        >
-                          {emp.is_active ? "Aktif" : "Nonaktif"}
-                        </span>
-                      </td>
-                      <td className="py-2.5 text-right">
-                        <button
-                          onClick={() => toggleActive(emp.id, emp.is_active)}
-                          className="rounded-lg border border-white/10 px-3 py-1 text-xs text-white/70 transition hover:bg-white/10"
-                        >
-                          {emp.is_active ? "Nonaktifkan" : "Aktifkan"}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-
-        <div className="mt-6 grid gap-4 sm:grid-cols-2">
-          <div className="rounded-2xl border border-white/10 bg-white/6 p-5">
-            <h2 className="mb-3 text-sm font-medium text-white/70">
-              Terlambat Hari Ini
-            </h2>
-            {summary?.late_employees.length === 0 ? (
-              <p className="text-xs text-white/40">Tidak ada</p>
-            ) : (
-              <ul className="space-y-2 text-sm text-white/80">
-                {summary?.late_employees.map((emp) => (
-                  <li key={emp.nip} className="flex justify-between">
-                    <span>{emp.username}</span>
-                    <span className="text-amber-400">
-                      {emp.late_minutes} menit
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <div className="rounded-2xl border border-white/10 bg-white/6 p-5">
-            <h2 className="mb-3 text-sm font-medium text-white/70">
-              Belum Absen
-            </h2>
-            {summary?.not_checked_in_employees.length === 0 ? (
-              <p className="text-xs text-white/40">Semua sudah absen</p>
-            ) : (
-              <ul className="space-y-2 text-sm text-white/80">
-                {summary?.not_checked_in_employees.map((emp) => (
-                  <li key={emp.nip}>{emp.username}</li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
-
-        <div className="mt-6 rounded-2xl border border-white/10 bg-white/6 p-5">
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-sm font-medium text-white/70">
-              Akumulasi Keterlambatan
-            </h2>
-            <div className="flex gap-2">
-              <select
-                value={reportMonth}
-                onChange={(e) => setReportMonth(Number(e.target.value))}
-                className="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-xs text-white outline-none"
-              >
-                {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
-                  <option key={m} value={m} className="bg-[#0B1120]">
-                    {new Date(2000, m - 1).toLocaleString("id-ID", {
-                      month: "long",
-                    })}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={reportYear}
-                onChange={(e) => setReportYear(Number(e.target.value))}
-                className="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-xs text-white outline-none"
-              >
-                {[
-                  now.getFullYear() - 1,
-                  now.getFullYear(),
-                  now.getFullYear() + 1,
-                ].map((y) => (
-                  <option key={y} value={y} className="bg-[#0B1120]">
-                    {y}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {isLoadingReport ? (
-            <p className="text-sm text-white/40">Memuat...</p>
-          ) : lateReport.length === 0 ? (
-            <p className="text-sm text-white/40">
-              Tidak ada keterlambatan bulan ini
-            </p>
-          ) : (
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-white/10 text-white/40">
-                  <th className="pb-2 font-normal">Nama</th>
-                  <th className="pb-2 font-normal">Departement</th>
-                  <th className="pb-2 font-normal text-right">Jumlah Telat</th>
-                  <th className="pb-2 font-normal text-right">Total Menit</th>
-                </tr>
-              </thead>
-              <tbody className="text-white/80">
-                {lateReport.map((row) => (
-                  <tr key={row.nip} className="border-b border-white/5">
-                    <td className="py-2.5">{row.username}</td>
-                    <td className="py-2.5">{row.department || "-"}</td>
-                    <td className="py-2.5 text-right">{row.late_count}x</td>
-                    <td className="py-2.5 text-right text-amber-400">
-                      {row.total_late_minutes} menit
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
+        <AssignModal
+          assignTarget={assignTarget}
+          assignForm={assignForm}
+          setAssignForm={setAssignForm}
+          schedules={schedules}
+          sites={sites}
+          assignError={assignError}
+          isAssigning={isAssigning}
+          handleAssignSubmit={handleAssignSubmit}
+          closeAssignModal={closeAssignModal}
+        />
       </main>
+
+      <SiteModal
+        siteModalOpen={siteModalOpen}
+        setSiteModalOpen={setSiteModalOpen}
+        siteForm={siteForm}
+        setSiteForm={setSiteForm}
+        siteError={siteError}
+        isSavingSite={isSavingSite}
+        handleCreateSite={handleCreateSite}
+      />
+
+      <ScheduleModal
+        scheduleModalOpen={scheduleModalOpen}
+        setScheduleModalOpen={setScheduleModalOpen}
+        scheduleForm={scheduleForm}
+        setScheduleForm={setScheduleForm}
+        scheduleError={scheduleError}
+        isSavingSchedule={isSavingSchedule}
+        handleCreateSchedule={handleCreateSchedule}
+      />
     </div>
   );
 };

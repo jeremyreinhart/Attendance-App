@@ -1,19 +1,20 @@
 import pool from "../config/db.js";
-import { findNearestSite } from "../utils/location.js";
+import { getDistanceInMeters } from "../utils/location.js";
 import { getIO } from "../utils/socket.js";
 
-const attendaceStatus = (checkInTime, scheduleStartTime) => {
-  const [hour, minute] = scheduleStartTime.split(":").map(Number);
+function calculateAttendanceStatus(checkInTime, scheduleStartTime) {
+  const [schedH, schedM] = scheduleStartTime.split(":").map(Number);
 
-  const scheduleDate = new Date(checkInTime);
-  scheduleDate.setHours(hour, minute, 0, 0);
+  const scheduledDate = new Date(checkInTime);
+  scheduledDate.setHours(schedH, schedM, 0, 0);
 
-  if (checkInTime > scheduleDate) {
-    const lateMinutes = Math.round((checkInTime - scheduleDate) / 60000);
+  if (checkInTime > scheduledDate) {
+    const lateMinutes = Math.round((checkInTime - scheduledDate) / 60000);
     return { status: "late", late_minutes: lateMinutes };
   }
+
   return { status: "present", late_minutes: 0 };
-};
+}
 
 export const checkIn = async (req, res) => {
   try {
@@ -37,45 +38,52 @@ export const checkIn = async (req, res) => {
       return res.status(409).json({ message: "Kamu sudah check-in hari ini" });
     }
 
-    const sitesResult = await pool.query(
-      "SELECT id, site_name, latitude, longitude, radius_meters FROM sites WHERE is_active = true",
-    );
-
-    const nearest = findNearestSite(latitude, longitude, sitesResult.rows);
-
-    if (!nearest) {
-      return res
-        .status(400)
-        .json({ message: "Belum ada site kantor yang terdaftar" });
-    }
-
-    if (nearest.distance > nearest.site.radius_meters) {
-      return res.status(403).json({
-        message: "Lokasi kamu di luar area kantor yang diizinkan",
-        nearest_site: nearest.site.site_name,
-        distance_meters: Math.round(nearest.distance),
-        allowed_radius_meters: nearest.site.radius_meters,
-      });
-    }
-
     const userResult = await pool.query(
-      `SELECT s.start_time
+      `SELECT s.start_time,
+              st.id AS site_id, st.site_name, st.latitude AS site_lat,
+              st.longitude AS site_lng, st.radius_meters
        FROM users u
        JOIN schedules s ON u.schedule_id = s.id
+       JOIN sites st ON u.default_site_id = st.id
        WHERE u.id = $1`,
       [userId],
     );
 
     if (userResult.rows.length === 0) {
       return res.status(400).json({
-        message: "Kamu belum punya jadwal kerja (schedule_id), hubungi HR",
+        message:
+          "Kamu belum punya jadwal kerja/site (schedule_id/default_site_id), hubungi HR",
+      });
+    }
+
+    const {
+      start_time,
+      site_id,
+      site_name,
+      site_lat,
+      site_lng,
+      radius_meters,
+    } = userResult.rows[0];
+    const distance = getDistanceInMeters(
+      latitude,
+      longitude,
+      parseFloat(site_lat),
+      parseFloat(site_lng),
+    );
+
+    if (distance > radius_meters) {
+      return res.status(403).json({
+        message: "Lokasi kamu di luar area kantor yang diizinkan",
+        site: site_name,
+        distance_meters: Math.round(distance),
+        allowed_radius_meters: radius_meters,
       });
     }
 
     const checkInTime = new Date();
-    const { status, late_minutes } = attendaceStatus(
+    const { status, late_minutes } = calculateAttendanceStatus(
       checkInTime,
-      userResult.rows[0].start_time,
+      start_time,
     );
 
     const result = await pool.query(
@@ -87,10 +95,10 @@ export const checkIn = async (req, res) => {
         userId,
         today,
         checkInTime,
-        nearest.site.site_name,
+        site_name,
         latitude,
         longitude,
-        nearest.site.id,
+        site_id,
         status,
         late_minutes,
       ],
@@ -108,7 +116,7 @@ export const checkIn = async (req, res) => {
     });
   } catch (error) {
     console.error("Check-in error:", error.message);
-    return res.status(500).json({ message: "Internal Server Error" });
+    return res.status(500).json({ message: "Terjadi kesalahan pada server" });
   }
 };
 
@@ -138,15 +146,36 @@ export const checkOut = async (req, res) => {
       return res.status(409).json({ message: "Kamu sudah check-out hari ini" });
     }
 
-    const sitesResult = await pool.query(
-      "SELECT id, site_name, latitude, longitude, radius_meters FROM sites WHERE is_active = true",
+    const userResult = await pool.query(
+      `SELECT st.id AS site_id, st.site_name, st.latitude AS site_lat,
+              st.longitude AS site_lng, st.radius_meters
+       FROM users u
+       JOIN sites st ON u.default_site_id = st.id
+       WHERE u.id = $1`,
+      [userId],
     );
 
-    const nearest = findNearestSite(latitude, longitude, sitesResult.rows);
+    if (userResult.rows.length === 0) {
+      return res.status(400).json({
+        message: "Kamu belum punya site (default_site_id), hubungi HR",
+      });
+    }
 
-    if (!nearest || nearest.distance > nearest.site.radius_meters) {
+    const { site_id, site_name, site_lat, site_lng, radius_meters } =
+      userResult.rows[0];
+    const distance = getDistanceInMeters(
+      latitude,
+      longitude,
+      parseFloat(site_lat),
+      parseFloat(site_lng),
+    );
+
+    if (distance > radius_meters) {
       return res.status(403).json({
         message: "Lokasi kamu di luar area kantor yang diizinkan",
+        site: site_name,
+        distance_meters: Math.round(distance),
+        allowed_radius_meters: radius_meters,
       });
     }
 
@@ -160,15 +189,7 @@ export const checkOut = async (req, res) => {
            updated_at = NOW()
        WHERE user_id = $6 AND work_date = $7
        RETURNING *`,
-      [
-        new Date(),
-        nearest.site.site_name,
-        latitude,
-        longitude,
-        nearest.site.id,
-        userId,
-        today,
-      ],
+      [new Date(), site_name, latitude, longitude, site_id, userId, today],
     );
 
     getIO().emit("attendance:updated", {
@@ -182,7 +203,7 @@ export const checkOut = async (req, res) => {
     });
   } catch (error) {
     console.error("Check-out error:", error.message);
-    return res.status(500).json({ message: "Internal Server Error" });
+    return res.status(500).json({ message: "Terjadi kesalahan pada server" });
   }
 };
 
@@ -223,7 +244,49 @@ export const getHistory = async (req, res) => {
     });
   } catch (error) {
     console.error("Get history error:", error.message);
-    return res.status(500).json({ message: "Internal Server Error" });
+    return res.status(500).json({ message: "Terjadi kesalahan pada server" });
+  }
+};
+
+export const getMyMonthlyReport = async (req, res) => {
+  try {
+    const now = new Date();
+    const month = parseInt(req.query.month, 10) || now.getMonth() + 1;
+    const year = parseInt(req.query.year, 10) || now.getFullYear();
+    const userId = req.user.id;
+
+    const summaryResult = await pool.query(
+      `SELECT
+         COUNT(*) FILTER (WHERE status = 'present') AS total_present,
+         COUNT(*) FILTER (WHERE status = 'late') AS total_late,
+         COUNT(*) FILTER (WHERE status = 'on_leave') AS total_leave,
+         COALESCE(SUM(late_minutes), 0) AS total_late_minutes
+       FROM attendance
+       WHERE user_id = $1
+         AND EXTRACT(MONTH FROM work_date) = $2
+         AND EXTRACT(YEAR FROM work_date) = $3`,
+      [userId, month, year],
+    );
+
+    const detailResult = await pool.query(
+      `SELECT work_date, check_in_time, check_out_time, status, late_minutes
+       FROM attendance
+       WHERE user_id = $1
+         AND EXTRACT(MONTH FROM work_date) = $2
+         AND EXTRACT(YEAR FROM work_date) = $3
+       ORDER BY work_date ASC`,
+      [userId, month, year],
+    );
+
+    return res.status(200).json({
+      message: "Laporan bulanan berhasil diambil",
+      period: { month, year },
+      summary: summaryResult.rows[0],
+      detail: detailResult.rows,
+    });
+  } catch (error) {
+    console.error("My monthly report error:", error.message);
+    return res.status(500).json({ message: "Terjadi kesalahan pada server" });
   }
 };
 
